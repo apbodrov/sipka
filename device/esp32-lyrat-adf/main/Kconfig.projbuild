@@ -1,0 +1,55 @@
+menu "SIPKA Configuration"
+
+config WIFI_SSID
+    string "WiFi SSID"
+    default "DOMRU_052A"
+
+config WIFI_PASSWORD
+    string "WiFi Password"
+    default "28918851"
+
+config SIPKA_SERVER_IP
+    string "SIPKA server IP"
+    default "192.168.30.122"
+
+config SIPKA_SERVER_PORT
+    int "SIPKA server port"
+    default 9000
+
+config SIPKA_DEVICE_ID
+    int "Device ID"
+    default 1234
+
+config I2S_BCK_PIN
+    int "I2S BCLK GPIO"
+    default 5
+
+config I2S_WS_PIN
+    int "I2S LRCLK GPIO"
+    default 25
+
+config I2S_MCLK_PIN
+    int "I2S MCLK GPIO"
+    default 0
+
+config I2S_DATA_IN_PIN
+    int "I2S DIN GPIO"
+    default 35
+
+config I2S_DATA_OUT_PIN
+    int "I2S DOUT GPIO"
+    default 26
+
+config I2C_SDA_PIN
+    int "I2C SDA GPIO"
+    default 18
+
+config I2C_SCL_PIN
+    int "I2C SCL GPIO"
+    default 23
+
+config AMP_SWITCH_PIN
+    int "AMP Switch GPIO"
+    default 21
+
+endmenu

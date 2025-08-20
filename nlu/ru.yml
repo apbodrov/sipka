@@ -1,0 +1,6 @@
+language: ru-RU
+intents:
+  - name: lights.turn_on
+    pattern: '(включи|вруби) свет( в (?P<room>\w+))?'
+  - name: climate.set_temp
+    pattern: 'поставь (?P<value>\d{2}) (градуса|градусов)'

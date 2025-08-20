@@ -1,0 +1,25 @@
+[Unit]
+Description=SIPKA voice stack (collector + whispd + intentd + actionsd)
+After=network.target
+
+[Service]
+Type=simple
+WorkingDirectory=/root/sipka
+Environment=PYTHONUNBUFFERED=1
+Environment=WHISPD_MODEL=base
+Environment=WHISPD_DEVICE=cpu
+Environment=INTENTD_PORT=9130
+Environment=ACTIONSD_PORT=9135
+# Forward UDP ingest to whispd 9124 is built into collector
+ExecStart=/bin/bash -lc 'source /root/sipka/.venv/bin/activate && /root/sipka/target/release/sipka-collector --bind 0.0.0.0:9000 --metrics 0.0.0.0:9092 --forward 127.0.0.1:9124 & echo $! > /run/sipka-collector.pid; python /root/sipka/whispd/main.py & echo $! > /run/whispd.pid; python /root/sipka/intentd/main.py & echo $! > /run/intentd.pid; python /root/sipka/actionsd/main.py'
+ExecStop=/bin/bash -lc 'kill -TERM $(cat /run/sipka-collector.pid 2>/dev/null || true) 2>/dev/null || true; pkill -TERM -f /root/sipka/whispd/main.py || true; pkill -TERM -f /root/sipka/intentd/main.py || true; pkill -TERM -f /root/sipka/actionsd/main.py || true; sleep 1'
+ExecReload=/bin/bash -lc 'pkill -HUP -f /root/sipka/intentd/main.py || true; curl -s -X POST http://127.0.0.1:9130/reload >/dev/null || true'
+Restart=always
+RestartSec=2
+# Ensure venv exists
+ExecStartPre=/bin/bash -lc 'python3 -m venv /root/sipka/.venv && source /root/sipka/.venv/bin/activate && pip install -U pip && pip install -r /root/sipka/whispd/requirements.txt -r /root/sipka/intentd/requirements.txt -r /root/sipka/actionsd/requirements.txt || true'
+# Ensure collector built
+ExecStartPre=/bin/bash -lc 'test -x /root/sipka/target/release/sipka-collector || (cd /root/sipka/collector && . $HOME/.cargo/env && cargo build --release)'
+
+[Install]
+WantedBy=multi-user.target

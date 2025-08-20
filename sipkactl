@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+set -euo pipefail
+ROOT=$(cd "$(dirname "$0")" && pwd)
+CMD=${1:-help}
+
+case "$CMD" in
+  top)
+    ps -o pid,cmd -C sipka-collector -C python || true ;;
+  tail)
+    journalctl -u sipka --no-pager -n 200 || tail -n 200 "$ROOT/runtime/logs"/* || true ;;
+  stats)
+    curl -s http://127.0.0.1:9092/metrics | head -n 50 ;;
+  ota)
+    DEVICE_ID=${2:-1234}
+    URL=${SIPKA_OTA_URL:-http://server/ota/$DEVICE_ID.bin}
+    echo "OTA URL: $URL" ;;
+  calibrate)
+    echo "Calibrating VAD/AGC not implemented yet" ;;
+  test)
+    echo -n "sending test frame..."; python - <<'PY'
+import socket, struct, time
+MAGIC=0xA11D5EED
+hdr=struct.pack('<IHHIBBII BB', MAGIC,1,24,1234,0,0,1,int(time.time()*1000),1,0)
+payload=b'\x00'*640
+sock=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
+sock.sendto(hdr+payload, ('127.0.0.1',9000))
+print('ok')
+PY
+    ;;
+  *) echo "Usage: $0 {top|tail|stats|ota|calibrate|test}" ;;
+ esac

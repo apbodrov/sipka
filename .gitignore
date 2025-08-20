@@ -1,0 +1,15 @@
+# Build artifacts
+/device/esp32-lyrat-adf/build/
+/target/
+
+# Python venv
+/.venv/
+
+# Runtime outputs
+/runtime/
+*.log
+*.wav
+
+# OS/editor
+.DS_Store
+*.swp
