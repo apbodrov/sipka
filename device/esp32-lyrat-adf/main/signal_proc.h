@@ -7,6 +7,8 @@ void signal_downmix_and_resample(const int16_t *stereo_in, size_t in_samples, in
                                  int16_t *out_mono16k, size_t *out_samples);
 
 void signal_apply_agc(int16_t *mono, size_t samples);
+void signal_declick(int16_t *mono, size_t samples);
+void signal_dc_block(int16_t *mono, size_t samples);
 
 bool signal_vad_webrtc(const int16_t *mono, size_t samples);
 

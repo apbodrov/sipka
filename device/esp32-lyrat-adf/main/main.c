@@ -87,8 +87,8 @@ static i2s_chan_handle_t g_i2s_rx = NULL;
 static void i2s_init(void)
 {
     i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
-    chan_cfg.dma_desc_num = 8;
-    chan_cfg.dma_frame_num = 1024;
+    chan_cfg.dma_desc_num = 12;
+    chan_cfg.dma_frame_num = 2048;
     ESP_ERROR_CHECK(i2s_new_channel(&chan_cfg, NULL, &g_i2s_rx));
 
     i2s_std_config_t std_cfg = {
@@ -105,7 +105,7 @@ static void i2s_init(void)
     };
     std_cfg.clk_cfg.clk_src = I2S_CLK_SRC_APLL;
     std_cfg.clk_cfg.mclk_multiple = I2S_MCLK_MULTIPLE_256;
-    std_cfg.slot_cfg.slot_bit_width = I2S_SLOT_BIT_WIDTH_32BIT;
+    std_cfg.slot_cfg.slot_bit_width = I2S_SLOT_BIT_WIDTH_16BIT;
     ESP_ERROR_CHECK(i2s_channel_init_std_mode(g_i2s_rx, &std_cfg));
     ESP_ERROR_CHECK(i2s_channel_enable(g_i2s_rx));
     ESP_LOGI(TAG, "I2S(std) init ok: SR=%d, stereo, 16-bit data, 32-bit slot", I2S_SAMPLE_RATE);
@@ -126,8 +126,8 @@ void app_main(void)
     };
     audio_hal_codec_iface_config(hal, AUDIO_HAL_CODEC_MODE_ENCODE, &iface);
     audio_hal_ctrl_codec(hal, AUDIO_HAL_CODEC_MODE_ENCODE, AUDIO_HAL_CTRL_START);
-    // Configure ES8388 ADC for differential MIC1/MIC2 and power settings
-    es8388_config_adc_input(AUDIO_HAL_ADC_INPUT_DIFFERENCE);
+    // Configure ES8388 ADC to route MIC1->Left, MIC2->Right (separate mono mics on LyraT)
+    es8388_config_adc_input(AUDIO_HAL_ADC_INPUT_LINE1);
     es8388_write_reg(ES8388_ADCCONTROL4, 0x0c); // I2S, 16-bit
     es8388_write_reg(ES8388_ADCCONTROL5, 0x02); // Single speed, ratio=256
     es8388_write_reg(ES8388_ADCPOWER, 0x00);    // Power up ADC and MIC bias
@@ -152,10 +152,10 @@ void app_main(void)
     };
     udp_streamer_init(&cfg);
 
-    // With 32-bit slot and 16-bit data, each channel occupies 4 bytes per sample
-    size_t bytes_per_frame = (I2S_SAMPLE_RATE / 1000) * 4 /*bytes/slot*/ * I2S_CHANNELS * 20; // 20ms @16k stereo
-    // Allocate buffer matching bytes_per_frame (32-bit slot -> 4 bytes per channel sample)
-    static uint8_t i2s_storage[ (I2S_SAMPLE_RATE / 1000) * 4 * I2S_CHANNELS * 20 ];
+    // With 16-bit slot, each channel occupies 2 bytes per sample
+    size_t bytes_per_frame = (I2S_SAMPLE_RATE / 1000) * 2 /*bytes/slot*/ * I2S_CHANNELS * 20; // 20ms @16k stereo
+    // Allocate buffer matching bytes_per_frame with small margin
+    static uint8_t i2s_storage[ (I2S_SAMPLE_RATE / 1000) * 2 * I2S_CHANNELS * 20 + 64 ];
     uint8_t *i2s_buf = i2s_storage;
     static int16_t left16k[320];
     static int16_t right16k[320];
@@ -179,33 +179,17 @@ void app_main(void)
         if (ir == ESP_OK && nread == bytes_per_frame) {
             last_frame_us = esp_timer_get_time();
             // Deinterleave stereo 16k into two 320-sample mono frames
-            int32_t *st32 = (int32_t*)i2s_buf;
-            // Auto-detect alignment (MSB vs LSB in 32-bit slot) per frame
-            int64_t sum_abs_hi = 0, sum_abs_lo = 0;
+            int16_t *st = (int16_t*)i2s_buf;
+            // 16-bit slot, stereo interleaved L,R
             for (int i = 0; i < 320; ++i) {
-                int16_t l_hi = (int16_t)(st32[2*i] >> 16);
-                int16_t r_hi = (int16_t)(st32[2*i + 1] >> 16);
-                int16_t l_lo = (int16_t)(st32[2*i] & 0xFFFF);
-                int16_t r_lo = (int16_t)(st32[2*i + 1] & 0xFFFF);
-                sum_abs_hi += (l_hi < 0 ? -l_hi : l_hi) + (r_hi < 0 ? -r_hi : r_hi);
-                sum_abs_lo += (l_lo < 0 ? -l_lo : l_lo) + (r_lo < 0 ? -r_lo : r_lo);
+                left16k[i] = st[2*i];
+                right16k[i] = st[2*i + 1];
             }
-            bool use_hi = sum_abs_hi > sum_abs_lo;
-            for (int i = 0; i < 320; ++i) {
-                if (use_hi) {
-                    left16k[i] = (int16_t)(st32[2*i] >> 16);
-                    right16k[i] = (int16_t)(st32[2*i + 1] >> 16);
-                } else {
-                    left16k[i] = (int16_t)(st32[2*i] & 0xFFFF);
-                    right16k[i] = (int16_t)(st32[2*i + 1] & 0xFFFF);
-                }
-            }
-            static bool logged_alignment = false;
-            if (!logged_alignment) {
-                ESP_LOGI(TAG, "I2S 32-bit slot alignment: %s", use_hi ? "MSB(hi16)" : "LSB(lo16)");
-                logged_alignment = true;
-            }
-            // Apply AGC/noise gate
+            // DC block, conditional de-click, then AGC
+            signal_dc_block(left16k, 320);
+            signal_dc_block(right16k, 320);
+            signal_declick(left16k, 320);
+            signal_declick(right16k, 320);
             signal_apply_agc(left16k, 320);
             signal_apply_agc(right16k, 320);
             // RMS and UDP send per channel

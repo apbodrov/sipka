@@ -80,6 +80,49 @@ void signal_apply_agc(int16_t *mono, size_t samples)
     }
 }
 
+// Conditional de-click: replace only strong outliers by median of neighbors
+static inline int16_t median3(int16_t a, int16_t b, int16_t c)
+{
+    if ((a > b) != (a > c)) return a;
+    if ((b > a) != (b > c)) return b;
+    return c;
+}
+
+void signal_declick(int16_t *mono, size_t samples)
+{
+    if (samples < 3) return;
+    const int32_t static_threshold = 2000; // ~ -24 dBFS
+    for (size_t i = 1; i + 1 < samples; ++i) {
+        int16_t prev = mono[i-1];
+        int16_t curr = mono[i];
+        int16_t next = mono[i+1];
+        int32_t a_prev = prev < 0 ? -prev : prev;
+        int32_t a_next = next < 0 ? -next : next;
+        int32_t a_curr = curr < 0 ? -curr : curr;
+        int32_t neigh = (a_prev + a_next) / 2;
+        if (a_curr > static_threshold && a_curr > (neigh * 4)) {
+            mono[i] = median3(prev, curr, next);
+        }
+    }
+}
+
+// DC blocker: y[n] = x[n] - x[n-1] + a*y[n-1]
+void signal_dc_block(int16_t *mono, size_t samples)
+{
+    static float prev_x = 0.0f;
+    static float prev_y = 0.0f;
+    const float a = 0.995f;
+    for (size_t i = 0; i < samples; ++i) {
+        float x = (float)mono[i];
+        float y = x - prev_x + a * prev_y;
+        prev_x = x;
+        prev_y = y;
+        int32_t vi = (int32_t)lrintf(y);
+        if (vi > 32767) vi = 32767; else if (vi < -32768) vi = -32768;
+        mono[i] = (int16_t)vi;
+    }
+}
+
 bool signal_vad_webrtc(const int16_t *mono, size_t samples)
 {
     // Simple energy threshold (lowered)
