@@ -57,8 +57,8 @@ void signal_apply_agc(int16_t *mono, size_t samples)
     }
     // Disable hard noise gate for diagnostics; keep even very quiet frames
     // (peak threshold removed to avoid chopping quiet audio)
-    // push level higher (target ~ -9 dBFS), but cap gain to avoid pumping
-    float target = 32768.0f * 0.35f;
+    // push level higher (target ~ -10 dBFS), but cap gain to avoid pumping
+    float target = 32768.0f * 0.32f;
     float gain = (float)target / (float)peak;
     if (gain > 4.5f) gain = 4.5f; // limit
     for (size_t i = 0; i < samples; ++i) {
@@ -91,7 +91,7 @@ static inline int16_t median3(int16_t a, int16_t b, int16_t c)
 void signal_declick(int16_t *mono, size_t samples)
 {
     if (samples < 3) return;
-    const int32_t static_threshold = 2000; // ~ -24 dBFS
+    const int32_t static_threshold = 1000; // catch smaller spikes (~-30 dBFS)
     for (size_t i = 1; i + 1 < samples; ++i) {
         int16_t prev = mono[i-1];
         int16_t curr = mono[i];
@@ -100,7 +100,7 @@ void signal_declick(int16_t *mono, size_t samples)
         int32_t a_next = next < 0 ? -next : next;
         int32_t a_curr = curr < 0 ? -curr : curr;
         int32_t neigh = (a_prev + a_next) / 2;
-        if (a_curr > static_threshold && a_curr > (neigh * 4)) {
+        if (a_curr > static_threshold && a_curr > (neigh * 2)) {
             mono[i] = median3(prev, curr, next);
         }
     }

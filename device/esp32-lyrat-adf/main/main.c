@@ -100,7 +100,7 @@ static void i2s_init(void)
             .ws = CONFIG_I2S_WS_PIN,
             .dout = I2S_GPIO_UNUSED,
             .din = CONFIG_I2S_DATA_IN_PIN,
-            .invert_flags = { .mclk_inv = false, .bclk_inv = false, .ws_inv = false },
+            .invert_flags = { .mclk_inv = false, .bclk_inv = true, .ws_inv = false },
         },
     };
     std_cfg.clk_cfg.clk_src = I2S_CLK_SRC_APLL;
@@ -126,16 +126,16 @@ void app_main(void)
     };
     audio_hal_codec_iface_config(hal, AUDIO_HAL_CODEC_MODE_ENCODE, &iface);
     audio_hal_ctrl_codec(hal, AUDIO_HAL_CODEC_MODE_ENCODE, AUDIO_HAL_CTRL_START);
-    // Configure ES8388 ADC to route MIC1->Left, MIC2->Right (separate mono mics on LyraT)
-    es8388_config_adc_input(AUDIO_HAL_ADC_INPUT_LINE1);
+    // Switch to external microphones on ES8388 MIC inputs (differential)
+    es8388_config_adc_input(AUDIO_HAL_ADC_INPUT_DIFFERENCE);
     es8388_write_reg(ES8388_ADCCONTROL4, 0x0c); // I2S, 16-bit
     es8388_write_reg(ES8388_ADCCONTROL5, 0x02); // Single speed, ratio=256
     es8388_write_reg(ES8388_ADCPOWER, 0x00);    // Power up ADC and MIC bias
-    es8388_set_mic_gain(MIC_GAIN_24DB);
-    // Set ADC digital volume to 0 dB both channels
+    es8388_set_mic_gain(MIC_GAIN_18DB);
+    // Set ADC digital volume to 0 dB both channels (avoid extra hiss with external mics)
     es8388_write_reg(ES8388_ADCCONTROL8, 0x20);
     es8388_write_reg(ES8388_ADCCONTROL9, 0x20);
-    ESP_LOGI(TAG, "ADC input: MIC1/MIC2, gain=24dB");
+    ESP_LOGI(TAG, "ADC input: external MIC DIFF, PGA=30dB, ADCvol=0dB");
     // Ensure DAC path is muted and PA powered down to eliminate headphone hiss when not used
     audio_hal_set_volume(hal, 40);
     audio_hal_set_mute(hal, true);

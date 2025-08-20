@@ -40,6 +40,9 @@ pkill -f '/root/sipka/(whispd|intentd|actionsd)/main.py' 2>/dev/null || true
 
 # Start services
 start_child "$ROOT/target/release/sipka-collector --bind 0.0.0.0:9000 --metrics 0.0.0.0:9092 --forward 127.0.0.1:9124" /run/sipka-collector.pid "$RUNTIME/collector.log"
+# Use large-v3 now that model is prefetched
+export WHISPD_MODEL="large-v3"
+export WHISPD_MAX_CONCURRENCY="1"
 start_child "$PY $ROOT/whispd/main.py" /run/whispd.pid "$RUNTIME/whispd.log"
 start_child "$PY $ROOT/intentd/main.py" /run/intentd.pid "$RUNTIME/intentd.log"
 # keep actionsd in foreground? We still background but monitor with wait -n
