@@ -23,7 +23,7 @@
 
 static const char *TAG = "SIPKA";
 
-#define I2S_SAMPLE_RATE     16000
+#define I2S_SAMPLE_RATE     16000  // back to 16k for stable 20ms frames
 #define I2S_CHANNELS        2
 #define I2S_BITS            16
 
@@ -88,7 +88,7 @@ static void i2s_init(void)
 {
     i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
     chan_cfg.dma_desc_num = 12;
-    chan_cfg.dma_frame_num = 2048;
+    chan_cfg.dma_frame_num = 2048; // back to 16k settings
     ESP_ERROR_CHECK(i2s_new_channel(&chan_cfg, NULL, &g_i2s_rx));
 
     i2s_std_config_t std_cfg = {
@@ -100,23 +100,66 @@ static void i2s_init(void)
             .ws = CONFIG_I2S_WS_PIN,
             .dout = I2S_GPIO_UNUSED,
             .din = CONFIG_I2S_DATA_IN_PIN,
-            .invert_flags = { .mclk_inv = false, .bclk_inv = true, .ws_inv = false },
+            .invert_flags = { .mclk_inv = false, .bclk_inv = false, .ws_inv = true },
         },
     };
     std_cfg.clk_cfg.clk_src = I2S_CLK_SRC_APLL;
-    std_cfg.clk_cfg.mclk_multiple = I2S_MCLK_MULTIPLE_256;
+    std_cfg.clk_cfg.mclk_multiple = I2S_MCLK_MULTIPLE_256; // stable for 16k on ES8388
     std_cfg.slot_cfg.slot_bit_width = I2S_SLOT_BIT_WIDTH_16BIT;
     ESP_ERROR_CHECK(i2s_channel_init_std_mode(g_i2s_rx, &std_cfg));
     ESP_ERROR_CHECK(i2s_channel_enable(g_i2s_rx));
     ESP_LOGI(TAG, "I2S(std) init ok: SR=%d, stereo, 16-bit data, 32-bit slot", I2S_SAMPLE_RATE);
 }
 
+
+#define I2C_PORT      I2C_NUM_0
+
+static uint8_t es8388_read(uint8_t reg)
+{
+    uint8_t data = 0;
+
+    /* 1. передаём номер регистра */
+    i2c_master_write_to_device(I2C_PORT, 0x10,
+                               &reg, 1, 100 / portTICK_PERIOD_MS);
+
+    /* 2. читаем один байт данных */
+    i2c_master_read_from_device(I2C_PORT, 0x10,
+                                &data, 1, 100 / portTICK_PERIOD_MS);
+
+    return data;                  /* ← теперь вернётся реальное содержимое */
+}
+
+static void dump_es8388_regs(void)
+{
+    uint8_t r03 = es8388_read(0x03);   // CHIPPOWER
+    uint8_t r04 = es8388_read(0x04);   // ADCPOWER
+    uint8_t r09 = es8388_read(0x09);   // ADCCONTROL1 (MIC-PGA)
+    uint8_t r0A = es8388_read(0x0A);   // ADCCONTROL2 (input select)
+    uint8_t r0B = es8388_read(0x0B);   // ADCCONTROL3 (diff / single)
+    ESP_LOGI("DBG", "03=%02X 04=%02X 09=%02X 0A=%02X 0B=%02X",
+             r03, r04, r09, r0A, r0B);
+}
+
+static void force_linein(void* arg)                       
+{
+    es8388_write_reg(0x03, 0x00);   // CHIPPOWER  – всё питание ON
+    es8388_write_reg(0x04, 0x00);   // ADCPOWER   – оба АЦП ON   **важно**
+    es8388_write_reg(0x09, 0x00);   // MIC-PGA OFF
+    es8388_write_reg(0x0A, 0x50);   // LIN2/RIN2  (0x50 для LIN1)
+    es8388_write_reg(0x0B, 0x00);   // single-ended
+    dump_es8388_regs();             // контроль: 03=00 04=00 09=00 0A=A0 0B=00
+}
+
+
 void app_main(void)
 {
     ESP_ERROR_CHECK(nvs_flash_init());
     // Init LyraT board and ES8388 codec (enable ADC path)
     audio_board_handle_t board = audio_board_init();
+
+
     audio_hal_handle_t hal = board->audio_hal;
+
     // Configure codec I2S iface to 16k/16bit I2S; use ENCODE (ADC-only) to avoid DAC noise
     audio_hal_codec_i2s_iface_t iface = {
         .mode = AUDIO_HAL_MODE_SLAVE,
@@ -126,20 +169,20 @@ void app_main(void)
     };
     audio_hal_codec_iface_config(hal, AUDIO_HAL_CODEC_MODE_ENCODE, &iface);
     audio_hal_ctrl_codec(hal, AUDIO_HAL_CODEC_MODE_ENCODE, AUDIO_HAL_CTRL_START);
-    // Switch to external microphones on ES8388 MIC inputs (differential)
-    es8388_config_adc_input(AUDIO_HAL_ADC_INPUT_DIFFERENCE);
-    es8388_write_reg(ES8388_ADCCONTROL4, 0x0c); // I2S, 16-bit
-    es8388_write_reg(ES8388_ADCCONTROL5, 0x02); // Single speed, ratio=256
-    es8388_write_reg(ES8388_ADCPOWER, 0x00);    // Power up ADC and MIC bias
-    es8388_set_mic_gain(MIC_GAIN_18DB);
-    // Set ADC digital volume to 0 dB both channels (avoid extra hiss with external mics)
-    es8388_write_reg(ES8388_ADCCONTROL8, 0x20);
-    es8388_write_reg(ES8388_ADCCONTROL9, 0x20);
-    ESP_LOGI(TAG, "ADC input: external MIC DIFF, PGA=30dB, ADCvol=0dB");
-    // Ensure DAC path is muted and PA powered down to eliminate headphone hiss when not used
-    audio_hal_set_volume(hal, 40);
-    audio_hal_set_mute(hal, true);
-    es8388_pa_power(false);
+    es8388_config_adc_input(ADC_INPUT_LINPUT2_RINPUT2);   // 0xA0 + 0x00 
+							  //
+
+esp_timer_handle_t t;
+esp_timer_create(&(esp_timer_create_args_t){
+        .callback = force_linein, .name = "fix8388"}, &t);
+esp_timer_start_once(t, 1000000);      // 100 мс
+
+
+
+    // Keep speaker loud but avoid distortion
+//#    audio_hal_set_volume(hal, 90);
+//#    audio_hal_set_mute(hal, false);
+//#    es8388_pa_power(true);
     wifi_init_sta();
     i2s_init();
 
@@ -152,10 +195,9 @@ void app_main(void)
     };
     udp_streamer_init(&cfg);
 
-    // With 16-bit slot, each channel occupies 2 bytes per sample
-    size_t bytes_per_frame = (I2S_SAMPLE_RATE / 1000) * 2 /*bytes/slot*/ * I2S_CHANNELS * 20; // 20ms @16k stereo
-    // Allocate buffer matching bytes_per_frame with small margin
-    static uint8_t i2s_storage[ (I2S_SAMPLE_RATE / 1000) * 2 * I2S_CHANNELS * 20 + 64 ];
+    // 16-bit slot; 20ms @16k stereo = 640 bytes
+    size_t bytes_per_frame = (I2S_SAMPLE_RATE / 1000) * 2 /*bytes/slot*/ * I2S_CHANNELS * 20;
+    static uint8_t i2s_storage[ (16 /*samples/ms*/ * 2 * I2S_CHANNELS * 20) + 64 ];
     uint8_t *i2s_buf = i2s_storage;
     static int16_t left16k[320];
     static int16_t right16k[320];
@@ -178,24 +220,24 @@ void app_main(void)
         nread = bytes_read;
         if (ir == ESP_OK && nread == bytes_per_frame) {
             last_frame_us = esp_timer_get_time();
-            // Deinterleave stereo 16k into two 320-sample mono frames
+            // Deinterleave stereo 16k into two 320-sample mono frames (16-bit slot)
             int16_t *st = (int16_t*)i2s_buf;
-            // 16-bit slot, stereo interleaved L,R
             for (int i = 0; i < 320; ++i) {
                 left16k[i] = st[2*i];
                 right16k[i] = st[2*i + 1];
             }
+            size_t outn = 320;
             // DC block, conditional de-click, then AGC
-            signal_dc_block(left16k, 320);
-            signal_dc_block(right16k, 320);
-            signal_declick(left16k, 320);
-            signal_declick(right16k, 320);
-            signal_apply_agc(left16k, 320);
-            signal_apply_agc(right16k, 320);
+            signal_dc_block(left16k, outn);
+            signal_dc_block(right16k, outn);
+            signal_declick(left16k, outn);
+            signal_declick(right16k, outn);
+            signal_apply_agc(left16k, outn);
+            signal_apply_agc(right16k, outn);
             // RMS and UDP send per channel
             double suml = 0.0, sumr = 0.0; for (int i = 0; i < 320; ++i) { double vl = left16k[i]; double vr = right16k[i]; suml += vl*vl; sumr += vr*vr; }
-            int rms_l = (int)(sqrt(suml / 320.0));
-            int rms_r = (int)(sqrt(sumr / 320.0));
+            int rms_l = (int)(sqrt(suml / (double)outn));
+            int rms_r = (int)(sqrt(sumr / (double)outn));
             ESP_LOGD(TAG, "rms_l=%d rms_r=%d", rms_l, rms_r);
             rms_l_last = rms_l; rms_r_last = rms_r;
             uint8_t flags = 0; if (vad_state == 0) { flags |= 0x01; vad_state = 1; vad_count++; }

@@ -33,7 +33,7 @@ void signal_downmix_and_resample(const int16_t *stereo_in, size_t in_samples, in
     // DC blocker (y[n] = x[n] - x[n-1] + a*y[n-1])
     static float dc_prev_x = 0.0f;
     static float dc_prev_y = 0.0f;
-    const float a = 0.999f;
+    const float a = 0.9975f;
     for (size_t i = 0; i < out_len; ++i) {
         float x = (float)out_mono16k[i];
         float y = x - dc_prev_x + a * dc_prev_y;
@@ -58,9 +58,9 @@ void signal_apply_agc(int16_t *mono, size_t samples)
     // Disable hard noise gate for diagnostics; keep even very quiet frames
     // (peak threshold removed to avoid chopping quiet audio)
     // push level higher (target ~ -10 dBFS), but cap gain to avoid pumping
-    float target = 32768.0f * 0.32f;
+    float target = 32768.0f * 0.38f;
     float gain = (float)target / (float)peak;
-    if (gain > 4.5f) gain = 4.5f; // limit
+    if (gain > 3.5f) gain = 3.5f; // limit
     for (size_t i = 0; i < samples; ++i) {
         float vf = (float)mono[i] * gain;
         // soft limiter to reduce clipping
@@ -91,7 +91,7 @@ static inline int16_t median3(int16_t a, int16_t b, int16_t c)
 void signal_declick(int16_t *mono, size_t samples)
 {
     if (samples < 3) return;
-    const int32_t static_threshold = 1000; // catch smaller spikes (~-30 dBFS)
+    const int32_t static_threshold = 700; // catch smaller spikes (~-33 dBFS)
     for (size_t i = 1; i + 1 < samples; ++i) {
         int16_t prev = mono[i-1];
         int16_t curr = mono[i];
